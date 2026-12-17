@@ -17,8 +17,9 @@ program can talk to the cutter at a time.
 
 ## Steps
 
-1. **Artwork**: open a DXF and choose its units. Lines, arcs, circles, splines and polylines are
-   used. Text must be converted to curves in CAD.
+1. **Artwork**: open a DXF and choose its units, or pick a past project from **Re-cut a past
+   project**. Lines, arcs, circles, splines and polylines are used. Text must be converted to
+   curves in CAD.
 2. **Colors**: each color is cut from its own vinyl. Click areas (Ctrl+click or drag a box to select
    several) and set their color, style (**Solid**, or **Frame** for an outline band of a set wall
    thickness) or **Exclude**.
@@ -33,6 +34,14 @@ program can talk to the cutter at a time.
    cut. You can skip any of it.
 7. **Cut**: sends the job with a progress bar. It pauses after the first copy for a check, then
    moves on to the next color.
+
+## Re-cuts
+
+Every time you press **Start** on the Cut step, the job is saved as a project in
+`%APPDATA%\VinylCut\projects`, with its own copy of the DXF. Choosing it from the dropdown brings
+back the colors, area choices, size, copies, orientation and weeding extras. It doesn't bring back
+the material (vinyl type, roll size, blade), so check the Material step for what's loaded now.
+Projects are kept per computer.
 
 ## How the artwork is read
 

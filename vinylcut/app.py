@@ -2,7 +2,7 @@
 import os, sys, queue, time, tkinter as tk
 from tkinter import ttk, filedialog, messagebox, colorchooser
 from shapely.geometry import Point, Polygon, box as sbox
-from . import __version__, config, dxf_import, geometry as G, job as J, cutter
+from . import __version__, config, dxf_import, geometry as G, job as J, cutter, projects
 
 STEPS = ["Artwork", "Colors", "Material", "Size & copies", "Preview", "Machine setup", "Cut"]
 PALETTE = ["#222222", "#c8102e", "#f5c400", "#1f5fbf", "#2e8b3c", "#7a3fb0", "#ff7f00"]
@@ -101,6 +101,9 @@ class App(tk.Tk):
         self.s = config.load()
         self.data = None
         self.path = None
+        self.project_name = None     # name the job is saved under for re-cuts
+        self.source_path = None      # where the DXF originally came from
+        self.recent = []             # saved projects shown in the dropdown
         self.regions = []
         self.layers = [J.LayerDef("Color 1", PALETTE[0])]
         self.sel = set()
@@ -135,7 +138,7 @@ class App(tk.Tk):
         self.show(0)
         self.after(150, self._poll_queue)
         self.after(300, self._poll_cutter)
-        self.after(400, self.open_dxf)
+        self.after(400, self._startup)
         self.protocol("WM_DELETE_WINDOW", self.on_close)
 
     # ------------------------------------------------ shell
@@ -274,6 +277,17 @@ class App(tk.Tk):
         self.lbl_units.pack(side="left", padx=6)
         self.lbl_size = ttk.Label(row, text="", style="Hint.TLabel")
         self.lbl_size.pack(side="left", padx=12)
+        rec = ttk.Frame(f)
+        rec.pack(fill="x", pady=(8, 0))
+        ttk.Label(rec, text="Or re-cut a past project:").pack(side="left")
+        self.v_recent = tk.StringVar()
+        self.cb_recent = ttk.Combobox(rec, textvariable=self.v_recent, state="readonly", width=70)
+        self.cb_recent.pack(side="left", padx=6)
+        self.cb_recent.bind("<<ComboboxSelected>>", lambda e: self._pick_recent())
+        ttk.Button(rec, text="Remove from list", command=self._remove_recent).pack(side="left")
+        ttk.Label(f, text="Projects are saved automatically each time you start a cut. A re-cut brings back the "
+                          "colors, size, copies and extras; check the Material step for what's loaded now.",
+                  style="Hint.TLabel").pack(anchor="w", pady=(2, 0))
 
         main = ttk.Frame(f)
         main.pack(fill="both", expand=True, pady=(8, 0))
@@ -292,6 +306,16 @@ class App(tk.Tk):
         self.dxf_layer_vars = {}
         return f
 
+    def _startup(self):
+        self._refresh_recent()
+        if self.recent:
+            self.set_status("Open a DXF, or pick a past project to re-cut.")
+        else:
+            self.open_dxf()
+
+    def _enter_0(self):
+        self._refresh_recent()
+
     def open_dxf(self):
         if self.sender:
             return
@@ -299,19 +323,26 @@ class App(tk.Tk):
                                        initialdir=self.s.get("last_dir") or os.path.expanduser("~"))
         if not p:
             return
+        if self._load_dxf(p):
+            self.s["last_dir"] = os.path.dirname(p)
+            self.project_name = os.path.splitext(os.path.basename(p))[0]
+            self.source_path = p
+            self.lbl_file.configure(text=os.path.basename(p))
+            self.v_recent.set("")
+            self.show(0)
+
+    def _load_dxf(self, p):
         try:
             data = dxf_import.load(p)
         except Exception as e:
             messagebox.showerror("Could not read DXF", f"{os.path.basename(p)}:\n{e}")
-            return
+            return False
         if not data.loops and not data.chains:
             messagebox.showerror("No line work", "That DXF has no lines, arcs, curves or polylines to cut.")
-            return
-        self.s["last_dir"] = os.path.dirname(p)
+            return False
         self.path, self.data = p, data
         self.v_units.set(data.units)
         self.lbl_units.configure(text="(from file)" if data.units_from_file else "(guessed, check this)")
-        self.lbl_file.configure(text=os.path.basename(p))
         for w in self.layer_box.winfo_children():
             w.destroy()
         self.dxf_layer_vars = {}
@@ -323,8 +354,92 @@ class App(tk.Tk):
         self.layers = [J.LayerDef("Color 1", PALETTE[0])]
         self.layer_done.clear()
         self.start_x, self.tests_cut = None, 0
+        self.layer_done.clear()
+        self.run_layer = 0
+        self.v_height.set("")
         self._rebuild_regions()
+        return True
+
+    # ------------------------------------------------ saved projects
+    def _refresh_recent(self):
+        self.recent = projects.list_all()
+        self.cb_recent.configure(values=[projects.label(m) for m in self.recent])
+        if not self.recent:
+            self.v_recent.set("")
+
+    def _pick_recent(self):
+        i = self.cb_recent.current()
+        if 0 <= i < len(self.recent):
+            self.load_project(self.recent[i])
+
+    def _remove_recent(self):
+        i = self.cb_recent.current()
+        if not (0 <= i < len(self.recent)):
+            messagebox.showinfo("Remove project", "Pick a project in the list first.")
+            return
+        m = self.recent[i]
+        if messagebox.askyesno("Remove project", f"Remove '{m['name']}' from the list?\n\n"
+                                                 "Your original DXF file is not touched."):
+            projects.remove(m)
+            self.v_recent.set("")
+            self._refresh_recent()
+
+    def project_state(self):
+        return {
+            "units": self.v_units.get(),
+            "dxf_layers": sorted(k for k, v in self.dxf_layer_vars.items() if v.get()),
+            "layers": [[l.name, l.color] for l in self.layers],
+            "regions": [[r.layer, r.style] for r in self.regions],
+            "width": fnum(self.v_width, 3.5),
+            "rotate": bool(self.v_rotate.get()),
+            "copies": self.copies(),
+            "design": {k: self.s[k] for k in projects.DESIGN_KEYS},
+            "source": self.source_path or "",
+        }
+
+    def save_project(self):
+        if not (self.path and self.regions and self.project_name):
+            return
+        try:
+            projects.save(self.project_name, self.path, self.project_state())
+        except OSError as e:
+            self.log(f"Could not save the project for re-cuts: {e}")
+
+    def load_project(self, m):
+        if self.sender or not self._load_dxf(m["dxf"]):
+            return
+        self.v_units.set(m.get("units", self.v_units.get()))
+        self.lbl_units.configure(text="(saved with project)")
+        wanted = set(m.get("dxf_layers", []))
+        if wanted:
+            for k, var in self.dxf_layer_vars.items():
+                var.set(k in wanted)
+            self._rebuild_regions()
+        self.layers = [J.LayerDef(n, c) for n, c in m.get("layers", [])] or [J.LayerDef("Color 1", PALETTE[0])]
+        saved = m.get("regions", [])
+        if len(saved) == len(self.regions):
+            for r, (layer, style) in zip(self.regions, saved):
+                r.layer = layer if layer is None or layer < len(self.layers) else None
+                r.style = style if style in ("solid", "frame") else "solid"
+        else:
+            messagebox.showwarning("Project changed", "The saved color choices don't match this artwork any more. "
+                                                      "Check the Colors step.")
+        for k, val in m.get("design", {}).items():
+            if k in self.vb:
+                self.vb[k].set(bool(val))
+            elif k in self.v:
+                self.v[k].set(str(val))
+            self.s[k] = val
+        self.v_rotate.set(bool(m.get("rotate", False)))
+        self.v_copies.set(str(m.get("copies", 1)))
+        self._set_width(float(m.get("width", 3.5)))
+        self.project_name, self.source_path = m["name"], m.get("source") or None
+        self.lbl_file.configure(text=f"Project: {m['name']}")
+        projects.touch(m)
+        self.plan_key = None
+        self._draw_art()
         self.show(0)
+        self.set_status(f"Loaded '{m['name']}'. Check the Material step for what's loaded now, then continue.")
 
     def _rebuild_regions(self):
         en = {k for k, v in self.dxf_layer_vars.items() if v.get()}
@@ -994,6 +1109,7 @@ class App(tk.Tk):
         if not cutter.find_cutter():
             messagebox.showwarning("Cutter not found", "The cutter isn't connected. Check the USB cable and power.")
             return
+        self.save_project()
         L = p.layers[self.run_layer]
         self.segments = list(L.segments)
         self.seg_i = 0
