@@ -1,5 +1,5 @@
 """VinylCut: step-by-step DXF to vinyl cutter (USCutter Titan 3 / SAGA Cutter Plotter)."""
-import os, queue, time, tkinter as tk
+import os, sys, queue, time, tkinter as tk
 from tkinter import ttk, filedialog, messagebox, colorchooser
 from shapely.geometry import Point, Polygon, box as sbox
 from . import __version__, config, dxf_import, geometry as G, job as J, cutter
@@ -72,10 +72,29 @@ class View(tk.Canvas):
 
 
 # ---------------------------------------------------------------- app
+def icon_path():
+    """assets/vinylcut.ico next to the package, or inside the PyInstaller bundle."""
+    base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    return os.path.join(base, "assets", "vinylcut.ico")
+
+
 class App(tk.Tk):
+    def _set_icon(self):
+        try:   # own taskbar button + icon instead of Python's
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Team5419.VinylCut")
+        except (AttributeError, OSError):
+            pass
+        if os.path.exists(icon_path()):
+            try:
+                self.iconbitmap(default=icon_path())
+            except tk.TclError:
+                pass
+
     def __init__(self):
         super().__init__()
         self.title(f"VinylCut {__version__}")
+        self._set_icon()
         self.sc = max(1.0, self.winfo_fpixels("1i") / 96)   # display scaling
         self.geometry(f"{int(1180 * self.sc)}x{int(760 * self.sc)}")
         self.minsize(int(1000 * self.sc), int(660 * self.sc))
