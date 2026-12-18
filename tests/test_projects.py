@@ -10,7 +10,7 @@ def _dxf(path):
 
 
 def test_save_list_load_remove(tmp_path, monkeypatch):
-    monkeypatch.setenv("APPDATA", str(tmp_path / "appdata"))
+    monkeypatch.setenv("VINYLCUT_HOME", str(tmp_path / "home"))
     src = tmp_path / "Team Logo.dxf"
     _dxf(src)
     info = {"units": "in", "dxf_layers": ["0"], "layers": [["Red", "#c8102e"]], "regions": [[0, "solid"]],

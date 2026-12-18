@@ -19,6 +19,7 @@ class LayerPlan:
         self.weed = []           # open lines
         self.ticks = []          # open lines
         self.boxes = []          # open lines (weed box / cut-apart grid)
+        self.order = []          # copy indices in cutting order
         self.thin = None         # geometry narrower than 1 mm (for highlighting)
         self.segments = []       # [(label, hpgl string, cut length in)]
         self.length_used = 0.0   # inches of roll from origin to the end of this job
@@ -116,19 +117,22 @@ def plan(regions, layer_defs, unit_scale, width_in, s, copies=1, rotate90=False,
         for (cx, cy, cx1, cy1) in cells:
             L.art.append(affinity.translate(g0, cx + pad, cy + pad))
         bounds = [(cx + pad, cy + pad, cx + pad + (ax1 - ax0), cy + pad + (ay1 - ay0)) for cx, cy, _, _ in cells]
-        if marks_on:
-            for bd in bounds:
-                L.marks += A.reg_marks(bd)
+        per_marks = [A.reg_marks(bd) if marks_on else [] for bd in bounds]
+        per_weed, per_ticks = [[] for _ in cells], [[] for _ in cells]
+        for mk in per_marks:
+            L.marks += mk
         if wb:
             # every copy is identical: work out the first one and shift it to the others
             c0, b0 = cells[0], bounds[0]
-            w0 = A.weed_lines(c0, L.art[0], keep_out=A.reg_marks(b0) if marks_on else (),
+            w0 = A.weed_lines(c0, L.art[0], keep_out=per_marks[0],
                               spacing=s["weed_spacing"]) if s["weed_lines"] else []
             t0 = A.center_ticks(c0, b0) if s["center_ticks"] else []
-            for cell in cells:
+            for k, cell in enumerate(cells):
                 dx, dy = cell[0] - c0[0], cell[1] - c0[1]
-                L.weed += [[(x + dx, y + dy) for x, y in l] for l in w0]
-                L.ticks += [[(x + dx, y + dy) for x, y in l] for l in t0]
+                per_weed[k] = [[(x + dx, y + dy) for x, y in l] for l in w0]
+                per_ticks[k] = [[(x + dx, y + dy) for x, y in l] for l in t0]
+                L.weed += per_weed[k]
+                L.ticks += per_ticks[k]
             L.boxes = A.grid_segments(cells)
         L.thin = G.thin_parts(L.art[0])
         if not L.thin.is_empty and L.thin.area > 1e-5:
@@ -145,24 +149,41 @@ def plan(regions, layer_defs, unit_scale, width_in, s, copies=1, rotate90=False,
                 out += [list(r.coords) for r in p.interiors] + [list(p.exterior.coords)]
             return sorted(out, key=lambda r: abs(Polygon(r).area))
 
-        design = [[T.prepare(r, True, off, oc) for r in rings(art)] for art in L.art]
-        extra = ([T.prepare(list(mk.exterior.coords), True, off, oc) for mk in L.marks] +
-                 [T.prepare(l, False, off, oc) for l in L.weed + L.ticks] +
-                 [T.prepare(l, False, off, oc) for l in L.boxes])
+        # Each copy is finished before the next: artwork (small inner cuts first), its
+        # registration marks, weeding lines, center ticks, then its own weed-box edges.
+        # Copies go row by row away from the origin, snaking across the roll, so the
+        # vinyl only ever feeds forward and never travels back to the start.
+        L.order = cut_order(cells, cols)
+        edges = A.cell_edges(cells, L.order) if wb else {}
+        def copy_paths(k):
+            return ([T.prepare(r, True, off, oc) for r in rings(L.art[k])] +
+                    [T.prepare(list(mk.exterior.coords), True, off, oc) for mk in per_marks[k]] +
+                    [T.prepare(l, False, off, oc) for l in per_weed[k] + per_ticks[k]] +
+                    [T.prepare(l, False, off, oc) for l in edges.get(k, [])])
+        per_copy = [copy_paths(k) for k in L.order]
         park = (end_x + 0.5, 0)
-        first_park = (cells[0][2] + 0.25, 0)
         if s["pause_after_first"] and copies > 1:
-            first = design[0]
-            rest = [p for d in design[1:] for p in d] + extra
+            first = per_copy[0]
+            first_park = (cells[L.order[0]][2] + 0.25, 0)
+            rest = [p for c in per_copy[1:] for p in c]
             L.segments = [("First copy", T.hpgl(first, True, first_park), T.path_length(first)),
                           ("Rest of job", T.hpgl(rest, False, park), T.path_length(rest))]
         else:
-            allp = [p for d in design for p in d] + extra
+            allp = [p for c in per_copy for p in c]
             L.segments = [("Whole job", T.hpgl(allp, True, park), T.path_length(allp))]
         L.cut_length = sum(seg[2] for seg in L.segments)
         L.length_used = end_x + m
         P.layers.append(L)
     return P
+
+
+def cut_order(cells, cols):
+    """Copy indices in cutting order: rows away from the origin, alternating direction across."""
+    order = []
+    for start in range(0, len(cells), cols):
+        row = list(range(start, min(start + cols, len(cells))))
+        order += row if (start // cols) % 2 == 0 else row[::-1]
+    return order
 
 
 def test_cut(x, y, offset_mm, overcut_mm, size=0.6):

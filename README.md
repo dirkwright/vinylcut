@@ -34,15 +34,24 @@ program can talk to the cutter at a time.
 6. **Machine setup**: load vinyl, set force and speed on the panel, set the origin, and run a test
    cut. You can skip any of it.
 7. **Cut**: sends the job with a progress bar. It pauses after the first copy for a check, then
-   moves on to the next color.
+   moves on to the next color. Each copy is finished completely (artwork, registration marks,
+   weeding lines, center ticks, then its weed box) before the next one. Copies go row by row away
+   from the origin, snaking across the roll, so the vinyl only feeds forward and never travels
+   back to the start, where feed errors would build up.
 
 ## Re-cuts
 
 Every time you press **Start** on the Cut step, the job is saved as a project in
-`%APPDATA%\VinylCut\projects`, with its own copy of the DXF. Choosing it from the dropdown brings
+`Documents\VinylCut\projects`, with its own copy of the DXF. Choosing it from the dropdown brings
 back the colors, area choices, size, copies, orientation and weeding extras. It doesn't bring back
 the material (vinyl type, roll size, blade), so check the Material step for what's loaded now.
 Projects are kept per computer.
+
+## Cut log
+
+`Documents\VinylCut\cut_log.txt` records each session: setup steps done or skipped, test cuts,
+the job settings (material, size, layout, start position, marks), first-copy approval, and when
+each color finished or was stopped. It's useful when checking how a job went.
 
 ## How the artwork is read
 

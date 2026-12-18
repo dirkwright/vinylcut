@@ -1,4 +1,4 @@
-"""Saved projects for quick re-cuts, in %APPDATA%\\VinylCut\\projects\\<name>\\.
+"""Saved projects for quick re-cuts, in Documents\\VinylCut\\projects\\<name>\\.
 
 Each project keeps its own copy of the DXF (artwork.dxf) plus project.json with the design
 choices: units, DXF layers used, colors, which area goes to which color (by region order,
@@ -7,14 +7,14 @@ Material settings (vinyl type, roll size, blade) are deliberately not stored: a 
 uses whatever is loaded now.
 """
 import json, os, re, shutil, time
+from .config import data_dir
 
 DESIGN_KEYS = ("frame_wall", "join_gap_mm", "weed_box", "weed_margin", "weed_lines", "weed_spacing",
                "reg_marks", "center_ticks", "copy_gap")
 
 
 def root():
-    base = os.environ.get("APPDATA") or os.path.expanduser("~")
-    return os.path.join(base, "VinylCut", "projects")
+    return os.path.join(data_dir(), "projects")
 
 
 def slug(name):

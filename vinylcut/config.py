@@ -1,5 +1,10 @@
-"""Settings remembered between runs, stored in %APPDATA%\\VinylCut\\settings.json."""
-import json, os
+"""Settings remembered between runs, in Documents\\VinylCut\\settings.json.
+
+Documents rather than AppData: the Microsoft Store build of Python silently redirects AppData
+writes into its own package folder, so a copy run from source and the .exe would otherwise
+see different settings and projects.
+"""
+import json, os, shutil, glob
 
 DEFAULTS = {
     "material": "sticker",        # "sticker" or "htv"
@@ -22,9 +27,42 @@ DEFAULTS = {
 }
 
 
+def _documents():
+    try:
+        import ctypes
+        buf = ctypes.create_unicode_buffer(260)
+        if ctypes.windll.shell32.SHGetFolderPathW(None, 5, None, 0, buf) == 0 and buf.value:   # CSIDL_PERSONAL
+            return buf.value
+    except (AttributeError, OSError):
+        pass
+    return os.path.join(os.path.expanduser("~"), "Documents")
+
+
+def data_dir():
+    """Folder for settings, projects and the cut log. VINYLCUT_HOME overrides (tests)."""
+    d = os.environ.get("VINYLCUT_HOME") or os.path.join(_documents(), "VinylCut")
+    if not os.environ.get("VINYLCUT_HOME") and not os.path.exists(d):
+        _migrate(d)
+    return d
+
+
+def _migrate(d):
+    """Bring settings and projects over from the old AppData locations, newest first."""
+    olds = [os.path.join(os.environ.get("APPDATA", ""), "VinylCut")]
+    olds += glob.glob(os.path.join(os.environ.get("LOCALAPPDATA", ""), "Packages", "PythonSoftwareFoundation*",
+                                   "LocalCache", "Roaming", "VinylCut"))
+    olds = [o for o in olds if os.path.isfile(os.path.join(o, "settings.json"))]
+    if not olds:
+        return
+    src = max(olds, key=lambda o: os.path.getmtime(os.path.join(o, "settings.json")))
+    try:
+        shutil.copytree(src, d)
+    except OSError:
+        pass
+
+
 def _path():
-    base = os.environ.get("APPDATA") or os.path.expanduser("~")
-    return os.path.join(base, "VinylCut", "settings.json")
+    return os.path.join(data_dir(), "settings.json")
 
 
 def load():

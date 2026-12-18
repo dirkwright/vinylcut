@@ -96,8 +96,11 @@ class App(tk.Tk):
         self.title(f"VinylCut {__version__}")
         self._set_icon()
         self.sc = max(1.0, self.winfo_fpixels("1i") / 96)   # display scaling
-        self.geometry(f"{int(1180 * self.sc)}x{int(760 * self.sc)}")
-        self.minsize(int(1000 * self.sc), int(660 * self.sc))
+        # fit the screen, leaving room for the taskbar so the Back/Next row is never hidden
+        sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+        w, h = min(int(1180 * self.sc), sw - 40), min(int(760 * self.sc), sh - int(110 * self.sc))
+        self.geometry(f"{w}x{h}+{max(0, (sw - w) // 2)}+{max(0, (sh - h) // 2 - int(30 * self.sc))}")
+        self.minsize(min(int(1000 * self.sc), w), min(int(600 * self.sc), h))
         self.s = config.load()
         self.data = None
         self.path = None
@@ -794,6 +797,12 @@ class App(tk.Tk):
         e = ttk.Entry(ad, textvariable=self.v["copy_gap"], width=6)
         e.grid(row=4, column=2)
         e.bind("<FocusOut>", lambda ev: self._size_refresh())
+        self.marks_warn = ttk.Frame(ad)
+        self.marks_warn.grid(row=6, column=0, columnspan=3, sticky="w", pady=(6, 0))
+        ttk.Label(self.marks_warn, text="Registration marks need a weed-box margin of 0.25 in or more; "
+                                        "with this margin they will NOT be cut.", style="Warn.TLabel",
+                  wraplength=300, justify="left").pack(side="left")
+        ttk.Button(self.marks_warn, text="Set margin to 0.25", command=self._fix_margin).pack(side="left", padx=6)
         ttk.Label(ad, text="Weed boxes of neighboring copies share edges: those lines are your scissor "
                            "guides for cutting copies apart.", style="Hint.TLabel", wraplength=380,
                   justify="left").grid(row=5, column=0, columnspan=3, sticky="w", pady=(6, 0))
@@ -801,6 +810,14 @@ class App(tk.Tk):
         self.txt_summary = tk.Text(f, height=9, wrap="word", relief="flat", bg="#f6f6f6", font=("Segoe UI", 10))
         self.txt_summary.pack(fill="both", expand=True, pady=(10, 0))
         return f
+
+    def _fix_margin(self):
+        self.v["weed_margin"].set("0.25")
+        self._size_refresh()
+
+    def _marks_dropped(self):
+        return (self.vb["reg_marks"].get() and self.vb["weed_box"].get() and fnum(self.v["weed_margin"], 0.3) < 0.25
+                and len({r.layer for r in self.regions if r.layer is not None}) > 1)
 
     def _aspect(self):
         b = J.source_bounds(self.regions)
@@ -829,6 +846,10 @@ class App(tk.Tk):
     def _size_refresh(self):
         if self.step != 3 or not self.regions:
             return
+        if self._marks_dropped():
+            self.marks_warn.grid()
+        else:
+            self.marks_warn.grid_remove()
         p = self.get_plan()
         t = self.txt_summary
         t.delete("1.0", "end")
@@ -1013,7 +1034,7 @@ class App(tk.Tk):
         ttk.Label(sx, text="(moves past any test cuts automatically)", style="Hint.TLabel").pack(side="left")
         nav = ttk.Frame(f)
         nav.pack(fill="x", side="bottom")
-        ttk.Button(nav, text="Skip setup, go to Cut", command=lambda: self.goto(6)).pack(side="left")
+        ttk.Button(nav, text="Skip setup, go to Cut", command=self._skip_setup).pack(side="left")
         self.btn_sub_next = ttk.Button(nav, text="Done, next >", style="Big.TButton",
                                        command=lambda: self._setup_go(self.setup_sub + 1))
         self.btn_sub_next.pack(side="right")
@@ -1032,7 +1053,13 @@ class App(tk.Tk):
         self.v_startx.set(f"{self.start_x if self.start_x is not None else self.s['edge_margin']:g}")
         self._setup_go(self.setup_sub)
 
+    def _skip_setup(self):
+        self.journal(f"Machine setup skipped at '{self.SETUP[self.setup_sub][0]}'.")
+        self.goto(6)
+
     def _setup_go(self, i):
+        if i > self.setup_sub:
+            self.journal(f"Setup: '{self.SETUP[self.setup_sub][0]}' done.")
         if i >= len(self.SETUP):
             self.goto(6)
             return
@@ -1065,6 +1092,7 @@ class App(tk.Tk):
         self.start_x = round(m + self.tests_cut * 0.85 + 0.15, 2)
         self.v_startx.set(f"{self.start_x:g}")
         self.lbl_test.configure(text="Sending test cut...")
+        self.journal(f"Test cut {self.tests_cut} at {x:g} in, blade offset {self.s['blade_offset_mm']:g} mm.")
         self._send(data, "test")
 
     # ================================================ 7 cut
@@ -1120,6 +1148,15 @@ class App(tk.Tk):
     def log(self, msg):
         self.txt_log.insert("end", time.strftime("%H:%M:%S  ") + msg + "\n")
         self.txt_log.see("end")
+        self.journal(msg)
+
+    def journal(self, msg):
+        """Append to Documents\\VinylCut\\cut_log.txt, a record of what was set up and cut."""
+        try:
+            with open(os.path.join(config.data_dir(), "cut_log.txt"), "a", encoding="utf-8") as f:
+                f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}  [{self.project_name or '-'}]  {msg}\n")
+        except OSError:
+            pass
 
     def start_cut(self):
         if self.sender:
@@ -1137,6 +1174,10 @@ class App(tk.Tk):
         self.segments = list(L.segments)
         self.seg_i = 0
         self.cut_t0 = time.time()
+        self.journal(f"Job: {self.s['material']} vinyl, roll {self.s['roll_width']:g} in, art {p.art_size[1]:.2f} x "
+                     f"{p.art_size[0]:.2f} in, {p.cols} across x {p.rows} rows, start {self.start_x if self.start_x is not None else self.s['edge_margin']:g} in, "
+                     f"tests cut {self.tests_cut}, marks {len(L.marks)}, weeding lines {len(L.weed)}, pause after first "
+                     f"{'on' if self.s['pause_after_first'] else 'off'}.")
         self.log(f"Started {L.name}: {len(L.art)} copies.")
         self._send_segment()
 
@@ -1149,6 +1190,7 @@ class App(tk.Tk):
 
     def continue_cut(self):
         self.check_box.pack_forget()
+        self.journal("First copy approved, cutting the rest.")
         self.seg_i += 1
         self._send_segment()
 

@@ -33,6 +33,25 @@ def grid_segments(cells):
     return lines
 
 
+def cell_edges(cells, order):
+    """Weed-box edges cell by cell in cutting order. A cell's edge already cut by an earlier
+    cell (the shared side of a neighbour) is skipped, so every line is cut once and each copy
+    is finished before the cutter moves on. Returns {cell index: [2-point lines]}."""
+    def r(v):
+        return round(v, 5)
+    done, out = set(), {}
+    for i in order:
+        x0, y0, x1, y1 = cells[i]
+        lines = []
+        for a, b in (((x0, y0), (x0, y1)), ((x0, y1), (x1, y1)), ((x1, y1), (x1, y0)), ((x1, y0), (x0, y0))):
+            key = tuple(sorted(((r(a[0]), r(a[1])), (r(b[0]), r(b[1])))))
+            if key not in done:
+                done.add(key)
+                lines.append([a, b])
+        out[i] = lines
+    return out
+
+
 def reg_marks(art_bounds, size=0.12, gap=0.08):
     """Squares outside two opposite corners of the artwork box. Same place on every layer."""
     minx, miny, maxx, maxy = art_bounds

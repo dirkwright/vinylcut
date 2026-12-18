@@ -126,3 +126,44 @@ def test_frame_sides_and_shared_walls():
         assert not g.contains(Point(1.07, 0.5)) and not g.contains(Point(0.93, 0.5)), side
     # old two-item tuples still mean "inside the line"
     assert abs(compose_layer([(sq, "frame")], w, 0).area - expect["in"][1]) < 2e-3
+
+
+def _pd_points(h):
+    """(x, y) of every pen-down point, in order."""
+    pts = []
+    for cmd in h.split(";"):
+        if cmd.startswith("PD"):
+            v = [int(n) for n in cmd[2:].split(",")]
+            pts += [(v[i] / T.UPI, v[i + 1] / T.UPI) for i in range(0, len(v), 2)]
+    return pts
+
+
+def test_each_copy_finished_before_moving_on(tmp_path):
+    """Artwork, marks, weeding lines, ticks and weed box of a row are all cut before the next row:
+    the roll only feeds forward, never back to the start."""
+    d = dxf_import.load(make_dxf(tmp_path, letter_o))
+    regions, _ = G.build_regions(d)
+    s = dict(config.DEFAULTS, pause_after_first=False)
+    layers = [J.LayerDef("A", "#000"), J.LayerDef("B", "#f00")]
+    regions[0].layer = 0
+    extra = G.Region(regions[0].geom.buffer(-0.2), "shape")   # second color inside the first
+    extra.layer = 1
+    P = J.plan(regions + [extra], layers, 1.0, 2.0, s, copies=6)
+    assert not P.errors and (P.cols, P.rows) == (4, 2)
+    L = P.layers[0]
+    assert L.marks and L.weed and L.ticks
+    assert L.order == [0, 1, 2, 3, 5, 4]                      # snake across the second row
+    row_split = (L.art[0].bounds[2] + L.art[4].bounds[0]) / 2  # between row 1 and row 2 along the roll
+    pts = _pd_points(L.segments[0][1])
+    first_row2 = next(i for i, (x, _) in enumerate(pts) if x > row_split + 0.05)
+    assert all(x <= row_split + 0.05 for x, _ in pts[:first_row2])
+    assert all(x >= row_split - 0.05 for x, _ in pts[first_row2:]), "went back to row 1 after starting row 2"
+
+
+def test_weed_box_edges_cut_once_per_cell():
+    from vinylcut import addons as A
+    cells = [(0, y, 1, y + 1) for y in range(3)] + [(1, y, 2, y + 1) for y in range(2)]   # 3 + 2 partial row
+    edges = A.cell_edges(cells, [0, 1, 2, 4, 3])
+    # lines x=0 (3), x=1 (3), x=2 (2), y=0..3 across the first column (4), y=0..2 across the second (3)
+    assert sum(len(e) for e in edges.values()) == 15
+    assert len(edges[0]) == 4 and len(edges[3]) == 2                                          # 3 shares two sides
