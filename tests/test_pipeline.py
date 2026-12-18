@@ -104,3 +104,25 @@ def test_drag_knife_corner_arc():
 def test_test_cut_hpgl():
     h = J.test_cut(0.25, 0.25, 0.45, 0.4)
     assert h.startswith("IN;") and h.count("PD") >= 2
+
+
+def test_frame_sides_and_shared_walls():
+    from shapely.geometry import box, Point
+    from vinylcut.geometry import compose_layer
+    sq = box(0, 0, 1, 1)
+    w = 0.1
+    expect = {"in": ((0, 0, 1, 1), 1 - 0.8 ** 2),
+              "center": ((-0.05, -0.05, 1.05, 1.05), 1.1 ** 2 - 0.9 ** 2),
+              "out": ((-0.1, -0.1, 1.1, 1.1), 1.2 ** 2 - 1)}
+    for side, (bounds, area) in expect.items():
+        g = compose_layer([(sq, "frame", side)], w, 0)
+        assert all(abs(a - b) < 1e-3 for a, b in zip(g.bounds, bounds)), (side, g.bounds)
+        assert abs(g.area - area) < 2e-3, (side, g.area)
+    # two cells sharing the edge x=1: the common wall is one wall wide, centered on the line
+    cells = [(box(0, 0, 1, 1), "frame", None), (box(1, 0, 2, 1), "frame", None)]
+    for side in ("in", "center", "out"):
+        g = compose_layer([(c, s, side) for c, s, _ in cells], w, 0)
+        assert g.contains(Point(1.04, 0.5)) and g.contains(Point(0.96, 0.5)), side
+        assert not g.contains(Point(1.07, 0.5)) and not g.contains(Point(0.93, 0.5)), side
+    # old two-item tuples still mean "inside the line"
+    assert abs(compose_layer([(sq, "frame")], w, 0).area - expect["in"][1]) < 2e-3

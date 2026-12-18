@@ -64,7 +64,7 @@ def plan(regions, layer_defs, unit_scale, width_in, s, copies=1, rotate90=False,
     # ---- finished colour layers ----
     geoms = []
     for li, ld in enumerate(layer_defs):
-        regs = [(G.transform(r.geom, b, unit_scale, scale, rotate90, mirror), r.style)
+        regs = [(G.transform(r.geom, b, unit_scale, scale, rotate90, mirror), r.style, r.frame_side)
                 for r in regions if r.layer == li]
         g = G.compose_layer(regs, s["frame_wall"], s["join_gap_mm"] / 25.4) if regs else Polygon()
         geoms.append(g)

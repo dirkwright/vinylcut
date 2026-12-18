@@ -22,7 +22,8 @@ program can talk to the cutter at a time.
    curves in CAD.
 2. **Colors**: each color is cut from its own vinyl. Click areas (Ctrl+click or drag a box to select
    several) and set their color, style (**Solid**, or **Frame** for an outline band of a set wall
-   thickness) or **Exclude**.
+   thickness) or **Exclude**. A frame sits **inside the line**, **centered** on it, or **outside the
+   line**; where framed areas share an edge, the common wall is always one wall wide.
 3. **Material**: adhesive or heat-transfer (HTV, mirrored automatically), roll width, edge margin
    (0.25 in default), sheet length, blade offset.
 4. **Size & copies**: finished width/height with presets, number of copies, as drawn or rotated

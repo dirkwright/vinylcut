@@ -130,6 +130,7 @@ class App(tk.Tk):
         self.v_copies = tk.StringVar(value="1")
         self.v_rotate = tk.BooleanVar(value=False)
         self.v_style = tk.StringVar(value="solid")
+        self.v_side = tk.StringVar(value="in")
         self.v_prev_layer = tk.IntVar(value=0)
 
         self._build_shell()
@@ -253,7 +254,7 @@ class App(tk.Tk):
 
     def get_plan(self):
         self.save_settings()
-        key = (tuple((id(r), r.layer, r.style) for r in self.regions),
+        key = (tuple((id(r), r.layer, r.style, r.frame_side) for r in self.regions),
                tuple((l.name, l.color) for l in self.layers), self.v_units.get(), self.v_width.get(),
                self.copies(), self.v_rotate.get(), self.start_x, tuple(sorted(self.s.items())))
         if key != self.plan_key:
@@ -389,7 +390,7 @@ class App(tk.Tk):
             "units": self.v_units.get(),
             "dxf_layers": sorted(k for k, v in self.dxf_layer_vars.items() if v.get()),
             "layers": [[l.name, l.color] for l in self.layers],
-            "regions": [[r.layer, r.style] for r in self.regions],
+            "regions": [[r.layer, r.style, r.frame_side] for r in self.regions],
             "width": fnum(self.v_width, 3.5),
             "rotate": bool(self.v_rotate.get()),
             "copies": self.copies(),
@@ -418,9 +419,12 @@ class App(tk.Tk):
         self.layers = [J.LayerDef(n, c) for n, c in m.get("layers", [])] or [J.LayerDef("Color 1", PALETTE[0])]
         saved = m.get("regions", [])
         if len(saved) == len(self.regions):
-            for r, (layer, style) in zip(self.regions, saved):
+            for r, rec in zip(self.regions, saved):
+                layer, style = rec[0], rec[1]
+                side = rec[2] if len(rec) > 2 else "in"
                 r.layer = layer if layer is None or layer < len(self.layers) else None
                 r.style = style if style in ("solid", "frame") else "solid"
+                r.frame_side = side if side in G.FRAME_SIDES else "in"
         else:
             messagebox.showwarning("Project changed", "The saved color choices don't match this artwork any more. "
                                                       "Check the Colors step.")
@@ -475,7 +479,8 @@ class App(tk.Tk):
         f = self.page("2. Colors and areas",
                       "Each color is cut from its own vinyl. Click an area (Ctrl+click to add, drag a box to select "
                       "several), then choose its color and style. 'Frame' turns an area into an outline band with "
-                      "the wall thickness below (e.g. honeycomb cells). Exclude anything that isn't artwork.")
+                      "the wall thickness below (e.g. honeycomb cells), placed inside the line, centered on it, or "
+                      "outside it. Exclude anything that isn't artwork.")
         main = ttk.Frame(f)
         main.pack(fill="both", expand=True)
         right = ttk.Frame(main, width=int(320 * self.sc))
@@ -498,6 +503,12 @@ class App(tk.Tk):
         for val, txt in (("solid", "Solid"), ("frame", "Frame")):
             ttk.Radiobutton(sr, text=txt, value=val, variable=self.v_style,
                             command=lambda: self.apply_sel(style=self.v_style.get())).pack(side="left", padx=4)
+        fr = ttk.Frame(right)
+        fr.pack(fill="x", pady=2)
+        ttk.Label(fr, text="Frame:").pack(side="left")
+        for val, txt in (("in", "Inside line"), ("center", "Centered"), ("out", "Outside line")):
+            ttk.Radiobutton(fr, text=txt, value=val, variable=self.v_side,
+                            command=self._set_side).pack(side="left", padx=4)
         sb = ttk.Frame(right)
         sb.pack(fill="x", pady=(6, 10))
         ttk.Button(sb, text="Select all", command=lambda: self.select([i for i in range(len(self.regions))])).pack(side="left")
@@ -605,6 +616,8 @@ class App(tk.Tk):
         if self.sel:
             styles = {self.regions[i].style for i in self.sel}
             self.v_style.set(styles.pop() if len(styles) == 1 else "")
+            sides = {self.regions[i].frame_side for i in self.sel if self.regions[i].style == "frame"}
+            self.v_side.set(sides.pop() if len(sides) == 1 else "")
         self.lbl_sel.configure(text=f"{len(self.sel)} area(s) selected" if self.sel else "None selected")
         self._draw_colors()
 
@@ -616,6 +629,11 @@ class App(tk.Tk):
             for k, v in kw.items():
                 setattr(self.regions[i], k, v)
         self._draw_colors()
+
+    def _set_side(self):
+        # picking a frame position makes the selection a frame
+        self.v_style.set("frame")
+        self.apply_sel(style="frame", frame_side=self.v_side.get())
 
     def _hit(self, wx, wy):
         p = Point(wx, wy)
@@ -669,13 +687,18 @@ class App(tk.Tk):
         # bottom colour first, excluded on top as dashed outlines so they stay clickable-visible
         order = sorted(range(len(self.regions)), key=lambda i: (
             -1 if self.regions[i].layer is None else self.regions[i].layer, -self.regions[i].geom.area))
+        drawn = set()
         for i in order:
             r = self.regions[i]
             if r.layer is None:
                 c.poly(r.geom, fill="", outline="#aaa", dash=(3, 3))
             elif r.style == "frame":
+                if r.layer in drawn:
+                    continue
+                drawn.add(r.layer)   # all frames of a color together, so shared walls show as cut
                 col = self.layers[r.layer].color
-                band = G.compose_layer([(r.geom, "frame")], wall_src, 0)
+                band = G.compose_layer([(q.geom, "frame", q.frame_side) for q in self.regions
+                                        if q.layer == r.layer and q.style == "frame"], wall_src, 0)
                 c.poly(band, fill=col, outline=col)
             else:
                 col = self.layers[r.layer].color

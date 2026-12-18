@@ -4,7 +4,8 @@ Region: one selectable piece of artwork in source units.
   - from closed loops: even-odd filled, split into parts; parts closer than a small gap are grouped
     (letters exported as several touching or nearly touching pieces become one region)
   - from open line work: each enclosed face (handles T-junctions, e.g. honeycomb cells)
-Each region gets a layer index (or None = excluded) and a style: "solid" or "frame".
+Each region gets a layer index (or None = excluded) and a style: "solid" or "frame"
+(a frame sits inside, centered on, or outside the area's edge).
 """
 import math
 from shapely.geometry import Polygon, MultiPolygon, LineString, Point, box
@@ -36,6 +37,7 @@ class Region:
         self.source = source        # "closed" or "lines"
         self.layer = 0              # index into layers, or None = excluded
         self.style = "solid"        # "solid" or "frame"
+        self.frame_side = "in"      # frame band "in"side, "center"ed on, or "out"side the line
 
 
 def build_regions(data, enabled_layers=None):
@@ -166,17 +168,40 @@ def transform(geom, src_bounds, unit_scale, scale, rotate90=False, mirror=False)
     return g
 
 
+FRAME_SIDES = ("in", "center", "out")
+
+
+def frame_band(frames, wall, side="in"):
+    """Outline bands of width `wall` along each frame's edge. side: 'in' (inside the line),
+    'center' (centered on it) or 'out' (outside it). Where frames share an edge the common
+    wall is always `wall` wide, half on each side of the shared line."""
+    if not frames:
+        return Polygon()
+    U = unary_union(frames)
+    h = wall / 2
+    if side == "out":
+        outer = U.buffer(wall, **MITRE)
+        inner = [f.difference(unary_union([g.buffer(h, **MITRE) for j, g in enumerate(frames) if j != i]))
+                 for i, f in enumerate(frames)]
+    elif side == "center":
+        outer = U.buffer(h, **MITRE)
+        inner = [f.buffer(-h, **MITRE) for f in frames]
+    else:
+        outer = U
+        inner = [f.buffer(-h, **MITRE).intersection(U.buffer(-wall, **MITRE)) for f in frames]
+    return outer.difference(unary_union(inner))
+
+
 def compose_layer(regs, wall, join_gap):
-    """regs: list of (geom_finished, style). Returns the vinyl that stays for one colour."""
-    solids = unary_union([g for g, s in regs if s == "solid"]) if regs else Polygon()
-    # a frame follows the area's outer edge only (a letter inside a cell gets no wall of its own)
-    frames = [unary_union([Polygon(p.exterior) for p in polys_of(g)]) for g, s in regs if s == "frame"]
+    """regs: list of (geom_finished, style[, frame_side]). Returns the vinyl that stays for one colour."""
+    regs = [(r[0], r[1], r[2] if len(r) > 2 else "in") for r in regs]
+    solids = unary_union([g for g, s, _ in regs if s == "solid"]) if regs else Polygon()
     parts = [solids]
-    if frames:
-        U = unary_union(frames)
-        inner = unary_union([f.buffer(-wall / 2, **MITRE).intersection(U.buffer(-wall, **MITRE))
-                             for f in frames])
-        parts.append(U.difference(inner))
+    for side in FRAME_SIDES:
+        # a frame follows the area's outer edge only (a letter inside a cell gets no wall of its own)
+        frames = [unary_union([Polygon(p.exterior) for p in polys_of(g)])
+                  for g, s, sd in regs if s == "frame" and sd == side]
+        parts.append(frame_band(frames, wall, side))
     g = clean(unary_union(parts))
     if join_gap > 0 and not g.is_empty:
         g = clean(g.buffer(join_gap / 2, **MITRE).buffer(-join_gap / 2, **MITRE))
