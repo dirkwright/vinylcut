@@ -117,6 +117,7 @@ class App(tk.Tk):
         self.sender = None
         self.run_layer = 0           # index into plan.layers being set up / cut
         self.layer_done = set()
+        self.layer_skip = set()      # plan.layers indices the user chose not to cut this time
         self.start_x = None
         self.tests_cut = 0
         self.setup_sub = 0
@@ -232,6 +233,10 @@ class App(tk.Tk):
             p = self.get_plan()
             if p.errors:
                 return "\n\n".join(p.errors)
+        if k == 4 and p.layers and len(self.layer_skip) >= len(p.layers):
+            return "Every color is unticked. Tick at least one color to cut."
+        if k == 4 and self.run_layer in self.layer_skip and self._pending():
+            self.run_layer = self._pending()[0]
         return None
 
     def set_status(self, text):
@@ -359,6 +364,7 @@ class App(tk.Tk):
         self.layer_done.clear()
         self.start_x, self.tests_cut = None, 0
         self.layer_done.clear()
+        self.layer_skip.clear()
         self.run_layer = 0
         self.v_height.set("")
         self._rebuild_regions()
@@ -886,6 +892,13 @@ class App(tk.Tk):
         bar.pack(fill="x")
         self.prev_layers = ttk.Frame(bar)
         self.prev_layers.pack(side="left")
+        cut_row = ttk.Frame(f)
+        cut_row.pack(fill="x", pady=(6, 0))
+        ttk.Label(cut_row, text="Cut these colors:", font=("Segoe UI", 10, "bold")).pack(side="left")
+        self.cut_checks = ttk.Frame(cut_row)
+        self.cut_checks.pack(side="left", padx=6)
+        ttk.Label(cut_row, text="Untick a color to skip it (e.g. a re-cut of one color). The layout stays the "
+                                "same, so it still lines up with the other colors.", style="Hint.TLabel").pack(side="left", padx=8)
         ttk.Button(bar, text="Save cut file (.plt)...", command=self.export_plt).pack(side="right")
         main = ttk.Frame(f)
         main.pack(fill="both", expand=True, pady=(6, 0))
@@ -905,7 +918,27 @@ class App(tk.Tk):
         for i, L in enumerate(p.layers):
             ttk.Radiobutton(self.prev_layers, text=L.name, value=i, variable=self.v_prev_layer,
                             command=self._draw_preview).pack(side="left", padx=4)
+        for w in self.cut_checks.winfo_children():
+            w.destroy()
+        self.layer_skip = {i for i in self.layer_skip if i < len(p.layers)}
+        for i, L in enumerate(p.layers):
+            var = tk.BooleanVar(value=i not in self.layer_skip)
+            ttk.Checkbutton(self.cut_checks, text=L.name, variable=var,
+                            command=lambda i=i, var=var: self._toggle_cut(i, var.get())).pack(side="left", padx=4)
         self._draw_preview()
+
+    def _toggle_cut(self, i, on):
+        (self.layer_skip.discard if on else self.layer_skip.add)(i)
+        if self.run_layer in self.layer_skip or self.run_layer in self.layer_done:
+            todo = self._pending()
+            if todo:
+                self.run_layer = todo[0]
+                self.start_x, self.tests_cut, self.setup_sub = None, 0, 0
+
+    def _pending(self):
+        """Colors still to cut this session, in layer order."""
+        n = len(self.plan.layers) if self.plan else 0
+        return [i for i in range(n) if i not in self.layer_done and i not in self.layer_skip]
 
     def _draw_preview(self):
         c = self.cv_prev
@@ -1049,7 +1082,10 @@ class App(tk.Tk):
         self.run_layer = min(self.run_layer, len(p.layers) - 1)
         L = p.layers[self.run_layer]
         n = len(p.layers)
-        self.lbl_setup_layer.configure(text=f"Color {self.run_layer + 1} of {n}: {L.name}")
+        cutting = [i for i in range(n) if i not in self.layer_skip]
+        pos = cutting.index(self.run_layer) + 1 if self.run_layer in cutting else 1
+        skipped = f"   (skipping {', '.join(p.layers[i].name for i in sorted(self.layer_skip))})" if self.layer_skip else ""
+        self.lbl_setup_layer.configure(text=f"Color {pos} of {len(cutting)}: {L.name}{skipped}")
         self.v_startx.set(f"{self.start_x if self.start_x is not None else self.s['edge_margin']:g}")
         self._setup_go(self.setup_sub)
 
@@ -1137,7 +1173,8 @@ class App(tk.Tk):
         for w in self.cut_layers.winfo_children():
             w.destroy()
         for i, L in enumerate(p.layers):
-            mark = "done" if i in self.layer_done else ("current" if i == self.run_layer else "")
+            mark = ("skipped" if i in self.layer_skip else "done" if i in self.layer_done
+                    else "current" if i == self.run_layer else "")
             ttk.Label(self.cut_layers, text=f"{L.name}{'  (' + mark + ')' if mark else ''}",
                       font=("Segoe UI", 9, "bold" if i == self.run_layer else "normal")).pack(side="left", padx=(0, 14))
         L = p.layers[self.run_layer]
@@ -1178,6 +1215,8 @@ class App(tk.Tk):
                      f"{p.art_size[0]:.2f} in, {p.cols} across x {p.rows} rows, start {self.start_x if self.start_x is not None else self.s['edge_margin']:g} in, "
                      f"tests cut {self.tests_cut}, marks {len(L.marks)}, weeding lines {len(L.weed)}, pause after first "
                      f"{'on' if self.s['pause_after_first'] else 'off'}.")
+        if self.layer_skip:
+            self.journal("Skipping: " + ", ".join(p.layers[i].name for i in sorted(self.layer_skip)) + ".")
         self.log(f"Started {L.name}: {len(L.art)} copies.")
         self._send_segment()
 
@@ -1211,14 +1250,15 @@ class App(tk.Tk):
         p = self.plan
         if not p or not p.layers:
             return
-        pending = [i for i in range(len(p.layers)) if i not in self.layer_done]
+        pending = self._pending()
         if self.run_layer in self.layer_done and pending:
             nxt = pending[0]
             ttk.Button(self.next_box, text=f"Next color: {p.layers[nxt].name}  (load vinyl, set origin) >",
                        style="Big.TButton", command=lambda: self._next_layer(nxt)).pack(side="left")
         elif not pending:
-            msg = "All colors are cut."
-            if len(p.layers) > 1 and self.s["material"] == "htv":
+            msg = "All colors are cut." if not self.layer_skip else \
+                f"Done. Skipped: {', '.join(p.layers[i].name for i in sorted(self.layer_skip))}."
+            if len(p.layers) > 1 and self.s["material"] == "htv" and not self.layer_skip:
                 msg += ("\n\nLayering iron-on: weed every color, keeping the registration marks on the carrier. "
                         f"Press {p.layers[0].name} for only a few seconds, peel, then lay the next color so its marks "
                         "sit exactly on the first color's marks. Pick the mark squares off before the final full press.")

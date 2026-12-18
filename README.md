@@ -30,7 +30,9 @@ program can talk to the cutter at a time.
    (both layouts are compared), and the extras: weed box, weeding lines, registration marks,
    center ticks.
 5. **Preview**: the job on the roll for each color, with margins, roll used and warnings for
-   parts narrower than 1 mm. You can save the HPGL cut files here.
+   parts narrower than 1 mm. You can save the HPGL cut files here. **Cut these colors** lets you
+   untick a color to skip it (e.g. re-cutting only the second color); the layout doesn't change,
+   so it still lines up with colors cut earlier.
 6. **Machine setup**: load vinyl, set force and speed on the panel, set the origin, and run a test
    cut. You can skip any of it.
 7. **Cut**: sends the job with a progress bar. It pauses after the first copy for a check, then
